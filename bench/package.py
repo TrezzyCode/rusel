@@ -23,7 +23,7 @@ def main(tag, *more):
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     shutil.copy(os.path.join(BUILT, "rusel.exe"), d)
-    loader = sorted(glob.glob(os.path.join(BUILT, "build", "webview2-com-sys-*", "out", "x64", "WebView2Loader.dll")), key=os.path.getmtime)
+    loader = sorted(glob.glob(os.path.join(BUILT, "build", "**", "x64", "WebView2Loader.dll"), recursive=True), key=os.path.getmtime)
     shutil.copy(loader[-1], d)
     for path, to in [("LICENSE", "LICENSE.txt"), ("NOTICE", "NOTICE.txt"), ("THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"), ("docs/guide.md", "Guide.md"), ("docs/guide.zh-CN.md", "使用说明.md")]:
         text(path, os.path.join(d, to))
