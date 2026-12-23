@@ -1,0 +1,28 @@
+# Builds the Windows package from a tag such as v0.11.8 and puts it into a draft release.
+# Somebody tries the package and then publishes the draft; Rusel ignores drafts when it looks for updates.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 zip
+      - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
+      - run: cargo test --locked
+      - run: python3 bench/notices.py --check
+      - run: cargo build --release --locked --target x86_64-pc-windows-gnu
+      - run: python3 bench/package.py "$GITHUB_REF_NAME"
+      # Proves that the file was built here from this source: gh attestation verify <file> --repo TrezzyCode/rusel
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/*.zip
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.zip --draft --title "Rusel $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

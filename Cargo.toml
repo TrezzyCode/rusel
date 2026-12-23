@@ -1,0 +1,64 @@
+[package]
+name = "rusel"
+version = "0.11.10"
+license-file = "LICENSE"
+authors = ["TrezzyCode"]
+repository = "https://github.com/TrezzyCode/rusel"
+edition = "2021"
+description = "A lightweight Rust desktop app that runs the official Claude Code"
+build = "build.rs"
+
+[workspace]
+members = ["glow"]
+
+[dependencies]
+rusel-glow = { path = "glow" }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+bytemuck = "1"
+egui = { version = "=0.34.3", default-features = false }
+egui-winit = { version = "=0.34.3", default-features = false, features = ["clipboard", "links", "x11"] }
+egui_software_backend = { version = "=0.0.3", default-features = false, features = ["std"] }
+epaint_default_fonts = "=0.34.3"
+memmap2 = "0.9"
+png = "0.18"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.11", default-features = false }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen"] }
+webbrowser = "1"
+winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WinInet", "Win32_Security_Credentials", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The same version wry uses, for shortcuts and notifications.
+windows = { version = "0.62", default-features = false, features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_Com", "Win32_UI_Shell"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Painting takes most of the time, so these two are built for speed instead of size.
+[profile.release.package.egui_software_backend]
+opt-level = 3
+[profile.release.package.rusel-glow]
+opt-level = 3
+
+# The checks paint thousands of pictures; only the code that paints them is optimized.
+[profile.dev.package.egui_software_backend]
+opt-level = 3
+[profile.dev.package.rusel-glow]
+opt-level = 3
+[profile.dev.package.epaint]
+opt-level = 2

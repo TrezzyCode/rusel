@@ -1,0 +1,31 @@
+name: Something doesn't work
+description: Report a bug. 也可以用中文写。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove names, keys and private code from texts and pictures before you send them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: If you can, list the steps that lead there. A picture helps.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Rusel version
+      description: Settings > About
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations: { required: true }
+  - type: dropdown
+    id: account
+    attributes:
+      label: How do you connect?
+      options: [Claude plan, Anthropic API key, Another provider, Not connected]
+    validations: { required: true }
