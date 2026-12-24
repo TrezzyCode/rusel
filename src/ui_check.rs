@@ -421,7 +421,7 @@ fn screens(size: usize, dark: bool, dir: &Path) -> (usize, Vec<Value>) {
     s.app.got_import(crate::import::open(&[parts_list(zip.parent().unwrap(), crate::foot::now())]));
     see(&mut s, "import-list", true, true);
     s.app.got_import(crate::import::open(&[parts_list(zip.parent().unwrap(), crate::foot::now() - 90_000)]));
-    see(&mut s, "import-list-old", true, false);
+    see(&mut s, "import-list-old", true, true);
     s.key(Key::Escape);
     s.say("ask");
     s.until("没有等到权限确认", |s| s.says("允许一次"));
@@ -527,6 +527,20 @@ fn screens(size: usize, dark: bool, dir: &Path) -> (usize, Vec<Value>) {
         if p == Page::Usage {
             s.press(by("修复登录超时", "Fix the login timeout"));
             see(&mut s, "own-calls", true, false);
+        }
+        if p == Page::General {
+            // The last lines, and what the "!" next to the desktop icon says.
+            let at = Pos2::new(s.size.x * 0.65, s.size.y * 0.5);
+            s.frame(vec![Event::PointerMoved(at)]);
+            s.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -4000.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE }]);
+            // In English the steps have a "Show" too, further up.
+            let out = s.settle();
+            let b = texts(&out.shapes).into_iter().rfind(|t| t.text == by("放在桌面", "Show")).unwrap().ink;
+            let b = Pos2::new(b.left() - 28.0, b.center().y);
+            s.click(b);
+            assert!(s.says("关于桌面图标"));
+            see(&mut s, "icon-facts", true, true);
+            s.key(Key::Escape);
         }
         if p == Page::Data {
             let b = s.beside(by("永久保留", "Forever"), -28.0);
@@ -1592,6 +1606,29 @@ fn installs_and_leaves() {
     assert_eq!(start(), Some(Start::Small));
     s.press("打开窗口");
     assert_eq!(start(), Some(Start::Open));
+    // The icon on the desktop goes and comes back, and opens the installed program.
+    s.size.y = 1040.0;
+    let icon = apps.join("desktop/Rusel test.lnk");
+    let b = s.beside("放在桌面", -28.0);
+    s.click(b);
+    assert!(s.says("改过名字的图标"));
+    s.key(Key::Escape);
+    s.press_all("不放");
+    assert!(!icon.exists());
+    s.press_all("放在桌面");
+    assert_eq!(std::fs::read_to_string(&icon).unwrap(), new.display().to_string());
+    // One that can't be made says why: here a file lies where the desktop should be.
+    s.press_all("不放");
+    let desk = icon.parent().unwrap().to_path_buf();
+    std::fs::remove_dir(&desk).unwrap();
+    std::fs::write(&desk, "").unwrap();
+    s.press_all("放在桌面");
+    s.settle();
+    assert!(s.says("桌面图标没有改成："));
+    std::fs::remove_file(&desk).unwrap();
+    s.press_all("放在桌面");
+    s.settle();
+    assert!(icon.is_file() && !s.says("桌面图标没有改成："));
     s.press("立即");
     assert_eq!(s.app.sh.saved.web_keep, Some(0));
     // Something of the user's lies next to the program and in the folder of its chats.

@@ -263,6 +263,7 @@ impl App {
         }
         self.away_lines(ui);
         self.start_line(ui);
+        self.icon_line(ui);
         line(ui, tr("键盘快捷键"), "", 90.0, |ui| {
             if button(ui, None, tr("查看"), false, None, 32.0).clicked() {
                 self.keys = true;

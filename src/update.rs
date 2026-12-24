@@ -334,6 +334,9 @@ impl App {
 
 /// By version, the newest first. Each line is a text of the interface.
 pub const NEWS: &[(&str, &[&str])] = &[
+    ("0.11.11", &[
+        "设置 > 通用里可以把 Rusel 的图标放到桌面，也可以拿掉",
+    ]),
     ("0.11.10", &[
         "设置 > 关于里有了反馈和联系的邮箱",
     ]),

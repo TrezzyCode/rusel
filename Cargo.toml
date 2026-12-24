@@ -1,6 +1,6 @@
 [package]
 name = "rusel"
-version = "0.11.10"
+version = "0.11.11"
 license-file = "LICENSE"
 authors = ["TrezzyCode"]
 repository = "https://github.com/TrezzyCode/rusel"

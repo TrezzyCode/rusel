@@ -1,6 +1,16 @@
 //! English, by the Chinese text in the code. `{s}` is the plural s of the number before it.
 
-pub const TEXT: [(&str, &str); 1130] = [
+pub const TEXT: [(&str, &str); 1140] = [
+    ("设置 > 通用里可以把 Rusel 的图标放到桌面，也可以拿掉", "Settings > General can put a Rusel icon on your desktop, or take it away"),
+    ("桌面图标", "Desktop icon"),
+    ("放在桌面", "Show"),
+    ("不放", "Don't show"),
+    ("双击就能打开 Rusel", "Double-click it to open Rusel"),
+    ("关于桌面图标", "About the desktop icon"),
+    ("点“不放”只会删掉桌面上的快捷方式。Rusel、开始菜单、设置和聊天记录都不变，随时能放回来。", "“Don't show” only deletes the shortcut on your desktop. Rusel, the Start menu, your settings and chats stay, and you can put it back any time."),
+    ("改过名字的图标，这个开关认不出来，要自己删。", "The switch doesn't recognize an icon you have renamed. Delete that one yourself."),
+    ("你在桌面上删掉图标后，这里会自动变成“不放”。", "If you delete the icon on your desktop, this changes to “Don't show” by itself."),
+    ("桌面图标没有改成：{}", "The desktop icon could not be changed: {}"),
     ("设置 > 关于里有了反馈和联系的邮箱", "Settings > About has an email address for feedback"),
     ("反馈和联系", "Feedback and contact"),
     ("写邮件", "Write an email"),

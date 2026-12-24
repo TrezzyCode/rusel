@@ -190,7 +190,7 @@ impl App {
             if let Some(v) = pills(ui, s.quiet, &[(false, tr("开")), (true, tr("关"))]) { s.quiet = v }
         });
         let t = if self.away.taken { tr("这组键被别的程序占用了，换一组试试") } else { tr("在任何程序里按下，都能叫出或收起 Rusel") };
-        line(ui, tr("全局快捷键"), t, 310.0, |ui| {
+        line(ui, tr("全局快捷键"), t, 252.0, |ui| {
             if let Some(v) = pills(ui, s.call_keys, &[(0, tray::KEYS[0].0), (1, tray::KEYS[1].0), (-1, tr("关"))]) { s.call_keys = v }
         });
         if was != (s.stay, s.quiet, s.call_keys) {

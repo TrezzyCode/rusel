@@ -183,7 +183,7 @@ The first start from an unpacked folder asks whether to install Rusel. You can a
 
 To remove it, choose Uninstall under "Programs and Features" or Settings > About. Settings and chats stay unless you tick the box. Code conversations and Claude Code always stay, because they work without Rusel.
 
-Settings > General can start Rusel with your computer, open or minimized.
+Settings > General can start Rusel with your computer, open or minimized. It can also put an icon on your desktop, or take it away. It doesn't recognize an icon you have renamed, so delete that one yourself.
 
 ## Usage
 

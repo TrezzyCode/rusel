@@ -92,7 +92,8 @@ pub fn install(desktop: bool) -> Result<PathBuf, String> {
     copy(exe.parent().ok_or(tr("找不到放程序的文件夹。"))?, &exe, &to).map_err(|e| bad(&e))?;
     let new = to.join(EXE);
     links::make(links::Place::Menu, &new).map_err(|e| bad(&e))?;
-    if desktop {
+    // One made in Settings by the unpacked program has to open the installed one from now on.
+    if desktop || links::there(links::Place::Desktop) {
         // Without it the program still works.
         let _ = links::make(links::Place::Desktop, &new);
     }
@@ -205,8 +206,9 @@ fn remove(dir: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(dir.join(format!("{n}.old")));
     }
     let _ = std::fs::remove_dir(dir);
-    links::drop(links::Place::Menu);
-    links::drop(links::Place::Desktop);
+    for p in [links::Place::Menu, links::Place::Desktop] {
+        let _ = links::drop(p);
+    }
     reg::drop(RUN, NAME);
     reg::drop(ALLOWED, NAME);
     reg::drop_all(ENTRY);
@@ -330,12 +332,24 @@ impl shell::App for Leave {
 
 // ---- in the app ----
 
+/// What the switch for the desktop icon does, and which icons it can't see.
+fn icon_facts(ui: &mut Ui) {
+    ui.set_width(330.0);
+    ui.spacing_mut().item_spacing.y = 8.0;
+    ui.label(RichText::new(tr("关于桌面图标")).font(bold(14.5)));
+    for t in ["点“不放”只会删掉桌面上的快捷方式。Rusel、开始菜单、设置和聊天记录都不变，随时能放回来。", "改过名字的图标，这个开关认不出来，要自己删。", "你在桌面上删掉图标后，这里会自动变成“不放”。"] {
+        ui.add(egui::Label::new(RichText::new(tr(t)).size(13.5).line_height(Some(20.0))).wrap());
+    }
+}
+
 /// The question whether to install, and what came of it.
 #[derive(Default)]
 pub struct Ask {
     pub open: bool,
     no_desktop: bool,
     bad: String,
+    /// Why the icon on the desktop could not be changed.
+    icon_bad: String,
     /// The window that removes Rusel was opened, so this one closes.
     pub leave: bool,
     /// The installed program, to start when this one has closed.
@@ -397,6 +411,24 @@ impl App {
         let Some(exe) = me() else { return };
         crate::settings::line(ui, tr("开机自启动"), tr("最小化时只待在托盘或任务栏"), 280.0, |ui| {
             if let Some(v) = crate::settings::pills(ui, start(), &[(Some(Start::Small), tr("最小化")), (Some(Start::Open), tr("打开窗口")), (None, tr("关"))]) { set_start(v, &exe) }
+        });
+    }
+
+    /// In Settings > General.
+    pub fn icon_line(&mut self, ui: &mut Ui) {
+        if !HERE { return }
+        let Some(exe) = me() else { return };
+        let there = links::there(links::Place::Desktop);
+        let about = if self.setup.icon_bad.is_empty() { tr("双击就能打开 Rusel").to_string() } else { self.setup.icon_bad.clone() };
+        crate::settings::line(ui, tr("桌面图标"), &about, 270.0, |ui| {
+            let hit = crate::settings::pills(ui, there, &[(true, tr("放在桌面")), (false, tr("不放"))]);
+            ui.add_space(6.0);
+            let b = icon_button(ui, Icon::Info, 28.0, tr("关于桌面图标"));
+            egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .frame(egui::Frame::popup(ui.style()).inner_margin(16).corner_radius(14)).show(icon_facts);
+            let Some(on) = hit else { return };
+            let done = if on { links::make(links::Place::Desktop, &exe) } else { links::drop(links::Place::Desktop) };
+            self.setup.icon_bad = done.err().map(|e| tf!("桌面图标没有改成：{}", e)).unwrap_or_default();
         });
     }
 
@@ -532,8 +564,12 @@ mod links {
         folder(p).map(|d| d.join(format!("{}.lnk", super::NAME)))
     }
 
-    pub fn drop(p: Place) {
-        if let Some(f) = file(p) { let _ = std::fs::remove_file(f); }
+    pub fn there(p: Place) -> bool {
+        file(p).is_some_and(|f| f.is_file())
+    }
+
+    pub fn drop(p: Place) -> std::io::Result<()> {
+        std::fs::remove_file(file(p).ok_or(std::io::ErrorKind::NotFound)?)
     }
 
     pub fn make(p: Place, exe: &Path) -> std::io::Result<()> {
