@@ -31,6 +31,8 @@ pub enum Act {
 /// Taking a message back together with its files: first asks which files, then restores them.
 pub struct Undoing {
     item: usize,
+    /// With every message of the turn, not only the one it began with.
+    whole: bool,
     files: Option<Vec<String>>,
 }
 
@@ -187,7 +189,7 @@ pub fn rail(ui: &mut Ui, r: Rect, tops: &[(usize, f32)], offset: f32, height: f3
     for (n, (i, y)) in tops.iter().enumerate().skip(first).take(room) {
         let line = Rect::from_min_size(pos2(right - 22.0, top + (n - first) as f32 * STEP), vec2(26.0, STEP));
         let Item::User(said, files) = &items[*i] else { continue };
-        let title = if said.is_empty() { tf!("附带 {} 个图片或 PDF", files) } else { plain(said) };
+        let title = if said.is_empty() { tf!("附带 {} 个图片或 PDF", files) } else { plain(&store::brief(said)) };
         let over = at == Some(n);
         let v = follow(ui.ctx(), ui.id().with(("mark", i)), over || n == now);
         let w = 11.0 + 7.0 * v;
@@ -225,6 +227,11 @@ impl Chat {
         self.items.push(Item::End(Foot { from, said, upto, used, at }));
     }
 
+    /// The latest turn that can be taken back.
+    pub fn last_turn(&self) -> Option<usize> {
+        self.items.iter().rposition(|x| matches!(x, Item::End(f) if f.from.is_some()))
+    }
+
     pub fn foot_act(&mut self, sh: &mut Shared, i: usize, act: Act) {
         let Some(Item::End(f)) = self.items.get(i) else { return };
         match act {
@@ -237,21 +244,21 @@ impl Chat {
             Act::Back(files) => {
                 // Later messages go too, which is worth a question.
                 let later = f.from.map_or(0, |n| self.items[n + 1..].iter().filter(|x| matches!(x, Item::User(..))).count());
-                if later > 0 { self.ask_back = Some((i, files, later)) } else { self.take_back(sh, i, files) }
+                if later > 0 { self.ask_back = Some((i, files, later)) } else { self.take_back(sh, i, files, false) }
             }
         }
     }
 
-    pub fn take_back(&mut self, sh: &mut Shared, i: usize, files: bool) {
+    pub fn take_back(&mut self, sh: &mut Shared, i: usize, files: bool, whole: bool) {
         let Some(Item::End(f)) = self.items.get(i) else { return };
         if self.busy || self.undoing.is_some() {
             return;
         }
         if !files || self.talk {
-            return self.taken_back(sh, i);
+            return self.taken_back(sh, i, whole);
         }
         let ask = json!({"user_message_id": f.said.id, "dry_run": true});
-        self.undoing = Some(Undoing { item: i, files: None });
+        self.undoing = Some(Undoing { item: i, whole, files: None });
         self.request(sh, "rewind_files", ask);
         if self.engine.is_none() { self.undoing = None }
     }
@@ -266,15 +273,15 @@ impl Chat {
                 let names: Vec<String> = v["filesChanged"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
                 let Some(Item::End(f)) = self.items.get(u.item) else { return };
                 if names.is_empty() {
-                    self.taken_back(sh, u.item);
+                    self.taken_back(sh, u.item, u.whole);
                     return self.tell(tr("没有需要还原的文件。"), false);
                 }
                 let ask = json!({"user_message_id": f.said.id});
-                self.undoing = Some(Undoing { item: u.item, files: Some(names) });
+                self.undoing = Some(Undoing { item: u.item, whole: u.whole, files: Some(names) });
                 self.request(sh, "rewind_files", ask);
             }
             (Ok(_), Some(names)) => {
-                self.taken_back(sh, u.item);
+                self.taken_back(sh, u.item, u.whole);
                 self.touched = true;
                 let short: Vec<_> = names.iter().take(5).map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n)).collect();
                 self.tell(tf!("已还原 {} 个文件：{}", names.len(), short.join(", ") + if names.len() > 5 { "…" } else { "" }), false);
@@ -283,16 +290,10 @@ impl Chat {
     }
 
     /// Takes the message of this turn, and all after it, out of the conversation and puts it into the box.
-    fn taken_back(&mut self, sh: &mut Shared, i: usize) {
+    fn taken_back(&mut self, sh: &mut Shared, i: usize, whole: bool) {
         let Some(Item::End(f)) = self.items.get(i) else { return };
         let (Some(from), said) = (f.from, f.said.clone()) else { return };
-        let Some(Item::User(text, _)) = self.items.get(from) else { return };
-        let mine = std::mem::take(&mut self.input);
-        self.input = if mine.trim().is_empty() { text.clone() } else { format!("{text}\n\n{mine}") };
-        if let Some(id) = self.fork.as_ref().or(self.session.as_ref()).filter(|_| said.files > 0) {
-            let back = store::files_of(&self.dir, id, &said.id).into_iter().map(|(kind, data)| Picture { name: String::new(), kind, data });
-            self.pictures.splice(0..0, back);
-        }
+        self.into_box(from, &said, whole);
         self.release();
         self.cut_at(from);
         self.cut = said.before;
@@ -307,6 +308,102 @@ impl Chat {
         }
     }
 
+    /// Puts a message that is about to go into the box, or it and all the user sent after it.
+    fn into_box(&mut self, from: usize, said: &Said, whole: bool) {
+        // Going back step by step: the one before takes the place of the last one, unless something was changed.
+        if self.undone != Default::default() && self.undone == (self.input.clone(), self.pictures.len()) {
+            self.input.clear();
+            self.pictures.clear();
+        }
+        let more = if whole { self.items.len() } else { from + 1 };
+        let texts: Vec<_> = self.items[from..more].iter().filter_map(|x| match x { Item::User(t, _) => Some(store::split_files(t)), _ => None }).collect();
+        let files: Vec<_> = texts.iter().flat_map(|t| t.1.iter().map(|f| Picture::path(f, std::path::Path::new(f).is_dir()))).collect();
+        let mut texts: Vec<_> = texts.iter().filter(|t| !t.0.is_empty()).map(|t| t.0.to_string()).collect();
+        let mine = std::mem::take(&mut self.input);
+        if !mine.trim().is_empty() { texts.push(mine) }
+        self.input = texts.join("\n\n");
+        if let Some(id) = self.fork.as_ref().or(self.session.as_ref()) {
+            let with = std::iter::once(said).chain(self.added.iter().filter(|a| a.0 > from && a.0 < more).map(|a| &a.1)).filter(|s| s.files > 0);
+            let back: Vec<_> = with.flat_map(|s| store::files_of(&self.dir, id, &s.id)).map(Picture::saved).collect();
+            self.pictures.splice(0..0, back);
+        }
+        self.pictures.splice(0..0, files);
+        self.undone = (self.input.clone(), self.pictures.len());
+    }
+
+    /// The last message if it joined a turn that was already running.
+    fn joined(&self) -> Option<&(usize, Said)> {
+        let last = self.items.iter().rposition(|x| matches!(x, Item::User(..)))?;
+        self.added.iter().find(|a| a.0 == last)
+    }
+
+    /// Takes back only what was sent last. What Claude did in the same turn before that stays.
+    fn step_back(&mut self, sh: &mut Shared, i: usize, files: bool) {
+        let Some((at, said)) = self.joined().cloned() else { return self.take_back(sh, i, files, true) };
+        if self.busy || self.undoing.is_some() {
+            return;
+        }
+        // Only Claude Code knows between which two of its steps the message arrived.
+        let found = if said.before.is_some() { Some(said) } else { self.fork.as_ref().or(self.session.as_ref()).and_then(|id| store::find_added(&self.dir, id, &said.id)) };
+        let Some(said) = found.filter(|s| s.before.is_some()) else {
+            return self.tell(tr("没有撤回：找不到这句话在记录里的位置。可以用“回退上一轮”。"), true);
+        };
+        let Some(Item::End(f)) = self.items.get(i) else { return };
+        let left = Foot { upto: said.before.clone().unwrap_or_default(), ..f.clone() };
+        self.into_box(at, &said, true);
+        self.release();
+        self.cut_at(at);
+        // What is left of the turn can be taken back as well. If it had already ended, its own line is still there.
+        if !self.items[left.from.unwrap_or(0)..].iter().any(|x| matches!(x, Item::End(_))) { self.items.push(Item::End(left)) }
+        self.leaf = said.before.clone();
+        self.cut = said.before;
+        if files { self.tell(tr("只撤回了对话。中途补发的话没有自己的文件记录，要还原文件请按住 Shift 点“回退上一轮”。"), false) }
+    }
+
+    /// The button beside the send button: how far to go back.
+    pub fn undo_menu(&mut self, ui: &mut Ui, sh: &mut Shared, i: usize) {
+        let l = look(ui);
+        let on = !self.busy && self.undoing.is_none();
+        let tip = if self.busy { tr("Claude 正在工作，先停止再撤回") } else { tr("撤回\n你的话会回到输入框，可以改了再发\n点击选择回退一步，还是整轮") };
+        let b = ui.add_enabled_ui(on, |ui| icon_button(ui, Icon::Undo, 30.0, tip)).inner.on_disabled_hover_text(tip);
+        self.undo = Some(b.rect);
+        let Some(Item::End(Foot { from: Some(from), .. })) = self.items.get(i) else { return };
+        let joined = self.joined().map(|a| a.0);
+        let says = |n: usize| match self.items.get(n) { Some(Item::User(t, _)) => format!("“{}”", store::brief(t).chars().take(80).collect::<String>()), _ => String::new() };
+        let (step, round) = (says(joined.unwrap_or(*from)), says(*from));
+        let mut go = None;
+        egui::Popup::menu(&b).show(|ui| {
+            ui.set_width(350.0);
+            let list = [(tr("回退上一步"), tr("撤回最后发的那一句和它之后的内容，前面的都保留"), step), (tr("回退上一轮"), tr("撤回上一整轮，包括子代理和中途补发的话"), round)];
+            for (n, (title, about, text)) in list.into_iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::click());
+                wash(ui, &resp, r, 7, l.soft, resp.has_focus());
+                for (t, size, c, y) in [(title, 14.0, l.ink, 6.0), (about, 12.0, l.dim, 27.0), (&text, 12.0, l.dim, 45.0)] {
+                    let g = cut(ui, t, FontId::proportional(size), c, r.width() - 20.0);
+                    ui.painter().galley(r.min + vec2(10.0, y), g, c);
+                }
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+                if resp.clicked() {
+                    go = Some((n, ui.input(|i| i.modifiers.shift)));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            let about = if self.talk { tr("你的话会回到输入框，可以改了再发。") } else if joined.is_some() { tr("你的话会回到输入框，文件不变。\n要还原文件，按住 Shift 点“回退上一轮”。") } else { tr("你的话会回到输入框，文件不变。\n按住 Shift 点，会同时还原改过的文件。") };
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.add(egui::Label::new(RichText::new(about).size(12.0).color(l.dim)).wrap());
+            });
+            ui.add_space(4.0);
+        });
+        match go {
+            Some((0, files)) => self.step_back(sh, i, files),
+            Some((_, files)) => self.take_back(sh, i, files, true),
+            None => {}
+        }
+        if go.is_some() { self.focus = true }
+    }
+
     /// The same conversation up to the end of this turn, to go on in another direction.
     pub fn branched(&self, no: u64, i: usize, sh: &Shared) -> Option<Chat> {
         let Item::End(f) = self.items.get(i)? else { return None };
@@ -317,6 +414,7 @@ impl Chat {
         c.title = tf!("{}（分支）", self.title.trim_end_matches(tr("（分支）")));
         (c.mode, c.model, c.effort, c.persona) = (self.mode.clone(), self.model.clone(), self.effort.clone(), self.persona.clone());
         c.more_dirs = self.more_dirs.clone();
+        c.added = self.added.iter().filter(|a| a.0 <= i).cloned().collect();
         Some(c)
     }
 
@@ -337,7 +435,7 @@ impl Chat {
             });
         });
         if yes || r.should_close() { self.ask_back = None }
-        if yes { self.take_back(sh, i, files) }
+        if yes { self.take_back(sh, i, files, false) }
     }
 }
 

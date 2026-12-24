@@ -58,6 +58,8 @@ Under Settings > Account, choose Add and sign in to another account on the offic
 
 - Each answer has a line with copy, branch into a new conversation, take back, the tokens it used, and the date and time. It always shows under the newest answer, and under older ones when you point at them.
 - Take back removes a message and everything after it, and puts the text back in the box. Hold Shift to restore the files changed since then too. What commands changed can't be restored.
+- The same button next to the send button offers two ways. One step takes back the last message you sent and what came after it. One round takes back the whole last round, with agents and whatever you added while Claude was working. If you sent only one message, both do the same. You can go on further back; what you have typed in the meantime stays.
+- A message added midway has no record of the files. To restore them, hold Shift and go back one round.
 - Each short mark at the right edge is one of your messages. Point at it to read it, click to go there.
 
 ## Thinking

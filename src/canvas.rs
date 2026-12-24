@@ -1,7 +1,7 @@
 //! Turns egui's shapes into pixels, but only where the picture differs from the last one.
 //! While Claude answers, that is the line being written and a spinner, not the whole window.
-use egui::epaint::{ClippedShape, Shape};
-use egui::{Context, Rect, TextureId, TexturesDelta, pos2};
+use egui::epaint::{ClippedShape, Mesh, Shape, Vertex};
+use egui::{Color32, Context, Rect, TextureId, TexturesDelta, lerp, pos2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use std::sync::Arc;
 
@@ -33,6 +33,9 @@ const AHEAD: usize = 24;
 const PATIENCE: usize = 6000;
 /// More separate places than this are joined.
 const PLACES: usize = 6;
+/// Pixels a batch may measure before it is cut to the window. Beyond this the renderer gets less exact,
+/// and beyond twice as many it leaves out the whole batch without a word.
+const LONGEST: f32 = 4096.0;
 
 impl Default for Canvas {
     fn default() -> Self {
@@ -78,6 +81,7 @@ impl Canvas {
             // The renderer paints the last rectangle of a batch another way than the others, slightly
             // off. An empty triangle behind it keeps every shape the same, whatever is painted with it.
             if let egui::epaint::Primitive::Mesh(m) = &mut p.primitive {
+                trim(m, look);
                 m.indices.extend([0; 3]);
             }
         }
@@ -85,6 +89,64 @@ impl Canvas {
         (self.look, self.last) = (Some(look), shapes);
         areas.iter().map(size).sum()
     }
+}
+
+/// Cuts off what lies far outside the window. The box around a message of a few hundred lines is longer
+/// than the renderer takes. Always cut at the same place, so that a part looks like the whole.
+fn trim(m: &mut Mesh, look: Look) {
+    let size = m.calc_bounds().size() * look.scale;
+    if size.x.max(size.y) <= LONGEST {
+        return;
+    }
+    let keep = Rect::from_min_max(pos2(0.0, 0.0), pos2(look.width as f32, look.height as f32)).expand(64.0) / look.scale;
+    let old = std::mem::take(m);
+    m.texture_id = old.texture_id;
+    let mut moved = vec![u32::MAX; old.vertices.len()];
+    for t in old.indices.chunks_exact(3) {
+        if t.iter().all(|i| keep.contains(old.vertices[*i as usize].pos)) {
+            for i in t {
+                let to = &mut moved[*i as usize];
+                if *to == u32::MAX {
+                    *to = m.vertices.len() as u32;
+                    m.vertices.push(old.vertices[*i as usize]);
+                }
+                m.indices.push(*to);
+            }
+            continue;
+        }
+        let mut shape: Vec<Vertex> = t.iter().map(|i| old.vertices[*i as usize]).collect();
+        for (axis, at, side) in [(0, keep.min.x, 1.0), (0, keep.max.x, -1.0), (1, keep.min.y, 1.0), (1, keep.max.y, -1.0)] {
+            shape = cut(&shape, axis, at, side);
+        }
+        let first = m.vertices.len() as u32;
+        for i in 2..shape.len() as u32 {
+            m.indices.extend([first, first + i - 1, first + i]);
+        }
+        m.vertices.extend(shape);
+    }
+}
+
+/// The part of a convex shape on one side of a line.
+fn cut(shape: &[Vertex], axis: usize, at: f32, side: f32) -> Vec<Vertex> {
+    let inside = |v: &Vertex| (v.pos[axis] - at) * side >= 0.0;
+    let mut out = Vec::with_capacity(shape.len() + 1);
+    for (i, b) in shape.iter().enumerate() {
+        let a = &shape[(i + shape.len() - 1) % shape.len()];
+        if inside(a) != inside(b) {
+            // From the same end for both neighbours of an edge, so that no gap opens between them.
+            let (a, b) = if inside(a) { (a, b) } else { (b, a) };
+            let t = (at - a.pos[axis]) / (b.pos[axis] - a.pos[axis]);
+            let (c, d) = (a.color.to_array(), b.color.to_array());
+            let [r, g, blue, alpha] = std::array::from_fn(|i| lerp(c[i] as f32..=d[i] as f32, t).round() as u8);
+            let mut pos = a.pos + (b.pos - a.pos) * t;
+            pos[axis] = at;
+            out.push(Vertex { pos, uv: a.uv + (b.uv - a.uv) * t, color: Color32::from_rgba_premultiplied(r, g, blue, alpha) });
+        }
+        if inside(b) {
+            out.push(*b);
+        }
+    }
+    out
 }
 
 fn meet(a: &Area, b: &Area) -> bool {
@@ -207,4 +269,43 @@ fn add(areas: &mut Vec<Area>, mut a: Area) {
         a = join(&a, &areas.swap_remove(n));
     }
     areas.push(a);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{CornerRadius, Stroke, epaint::RectShape, vec2};
+
+    /// The box around a message of thousands of lines looks like one that just fills the window.
+    #[test]
+    fn a_very_tall_box_is_painted() {
+        for scale in [1.0, 1.5, 2.0] {
+            let look = Look { width: 600, height: 400, scale, dark: true, plain: Some([20, 20, 20]) };
+            let paint = |top: f32, bottom: f32, wide: f32| {
+                let ctx = Context::default();
+                let out = ctx.run_ui(Default::default(), |_| {});
+                let r = |x: f32, w: f32| Rect::from_min_max(pos2(x, top), pos2(x + w, bottom));
+                let all = [
+                    RectShape::new(r(20.3, 100.0), CornerRadius::same(18), Color32::from_rgba_unmultiplied(200, 90, 40, 120), Stroke::new(1.0_f32, Color32::WHITE), egui::StrokeKind::Inside),
+                    RectShape::filled(r(140.0, 3.0), 0.0, Color32::LIGHT_BLUE),
+                    // Beside them something of ordinary size, which vanished together with the rest.
+                    RectShape::filled(Rect::from_min_size(pos2(160.0, 20.0), vec2(30.0, 30.0)), 6.0, Color32::GREEN),
+                    RectShape::filled(Rect::from_min_size(pos2(10.0, 100.0), vec2(wide, 8.0)), 2.0, Color32::RED),
+                ];
+                let shapes = all.into_iter().map(|s| ClippedShape { clip_rect: Rect::from_min_size(pos2(5.0, 5.0), vec2(190.0, 180.0)), shape: Shape::Rect(s) }).collect();
+                let mut buf = vec![0u32; look.width * look.height];
+                Canvas::default().draw(&ctx, &mut buf, false, look, shapes, &out.textures_delta);
+                buf
+            };
+            let right = paint(-300.0, 700.0, 900.0);
+            assert!(right.iter().collect::<std::collections::HashSet<_>>().len() > 5);
+            for (top, bottom, wide) in [(-300.0, 9_000.0, 900.0), (-60_000.0, 700.0, 900.0), (-200_000.0, 200_000.0, 90_000.0)] {
+                let tall = paint(top, bottom, wide);
+                // Soft edges are worked out from another corner, so they may be off by a trace.
+                let off = |a: u32, b: u32| a.to_be_bytes().iter().zip(b.to_be_bytes()).any(|(a, b)| a.abs_diff(b) > 3);
+                let n = tall.iter().zip(&right).filter(|(a, b)| off(**a, **b)).count();
+                assert_eq!(n, 0, "{top} {bottom} at {scale}");
+            }
+        }
+    }
 }

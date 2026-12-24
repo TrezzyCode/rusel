@@ -4,7 +4,7 @@ use crate::place;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
@@ -238,7 +238,8 @@ pub fn title(p: &Path) -> Option<String> {
     Some(ends(p)?.0)
 }
 
-/// A name given to the session, else its first message; and when its last message was. Reads only the two ends of the file.
+/// A name given to the session, else its first message; and when its last message was. Reads only the two ends of the
+/// file, unless the first message is too long for that: a pasted text or picture.
 pub fn ends(p: &Path) -> Option<(String, Option<u64>)> {
     const PART: u64 = 1 << 16;
     let mut f = std::fs::File::open(p).ok()?;
@@ -253,13 +254,45 @@ pub fn ends(p: &Path) -> Option<(String, Option<u64>)> {
     let rows = |t: &str| t.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect::<Vec<_>>();
     let all = rows(&head).into_iter().chain(rows(&tail)).collect::<Vec<_>>();
     let named = all.iter().rev().find_map(|v| ["customTitle", "aiTitle", "summary"].iter().find_map(|k| v[*k].as_str()));
-    let first = || all.iter().filter(|v| v["type"] == "user" && v["isMeta"] != true && v["isSidechain"] != true).find_map(said);
-    let t = named.map(str::to_string).or_else(first)?;
-    let line = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = |all: &[Value]| all.iter().filter(|v| v["type"] == "user" && v["isMeta"] != true && v["isSidechain"] != true).find_map(said);
+    // The end of the file may hold a later message, which isn't what the conversation began with.
+    let t = named.map(str::to_string).or_else(|| first(&rows(&head))).or_else(|| if len > PART { opening(p).or_else(|| first(&all)) } else { None })?;
+    let line = brief(&t);
     // From the end of the file, or not at all.
     let end = if tail.is_empty() { &all } else { &rows(&tail) };
     let at = end.iter().filter(|v| v["type"] == "user" || v["type"] == "assistant").filter_map(|v| seconds(v["timestamp"].as_str()?)).max();
     Some((if line.chars().count() > 60 { line.chars().take(60).chain(['…']).collect() } else { line }, at))
+}
+
+/// The first message, however long its line is.
+fn opening(p: &Path) -> Option<String> {
+    // Claude takes no request over 32 MB. Whatever is longer isn't worth the wait.
+    let f = std::io::BufReader::new(std::fs::File::open(p).ok()?.take(40 << 20));
+    f.lines().map_while(Result::ok).take(200).filter_map(|l| serde_json::from_str::<Value>(&l).ok()).filter(|v| v["type"] == "user" && v["isMeta"] != true && v["isSidechain"] != true).find_map(|v| said(&v))
+}
+
+/// Puts files under a message in the way Claude Code reads them.
+pub fn with_files(text: &str, files: &[&str]) -> String {
+    let list = files.iter().map(|f| format!("@\"{f}\"")).collect::<Vec<_>>().join("\n");
+    if text.is_empty() || files.is_empty() { format!("{text}{list}") } else { format!("{text}\n\n{list}") }
+}
+
+/// The other way round: what was typed, and the paths under it.
+pub fn split_files(t: &str) -> (&str, Vec<&str>) {
+    let (text, list) = match t.rsplit_once("\n\n") { Some((a, b)) => (a, b), None => ("", t) };
+    let files: Option<Vec<_>> = list.lines().map(|l| l.strip_prefix("@\"")?.strip_suffix('"').filter(|p| !p.is_empty() && !p.contains('"'))).collect();
+    files.filter(|f| !f.is_empty()).map_or((t, vec![]), |f| (text, f))
+}
+
+pub fn file_name(path: &str) -> &str {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
+}
+
+/// A message in one line: what was typed, else the names of its files.
+pub fn brief(t: &str) -> String {
+    let (text, files) = split_files(t);
+    let names = files.iter().map(|f| file_name(f)).collect::<Vec<_>>().join(", ");
+    (if text.trim().is_empty() { &names } else { text }).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Text the user typed, without what Claude Code adds around it.
@@ -290,6 +323,8 @@ pub struct Said {
 
 pub enum Row {
     User(String, Said),
+    /// Sent while Claude was working, so it joined the turn that ran.
+    Added(String, Said),
     Event(Event),
     /// A turn is over: its last message, what it used and when that was.
     End(String, Tokens, u64),
@@ -325,9 +360,10 @@ pub fn read_rows(dir: &Path, id: &str, most: usize) -> Vec<Row> {
         let text = |k: &str| v[k].as_str().map(str::to_string);
         let me = text("uuid").unwrap_or_default();
         let typed = if v["type"] == "user" && v["isMeta"] != true { said(&v) } else { None };
+        let added = added(&v);
         let talk = v["type"] == "user" || v["type"] == "assistant";
         if !me.is_empty() {
-            places.insert(me.clone(), Place { parent: text("parentUuid").or_else(|| text("logicalParentUuid")), said: typed.is_some(), talk });
+            places.insert(me.clone(), Place { parent: text("parentUuid").or_else(|| text("logicalParentUuid")), said: typed.is_some() || added.is_some(), talk });
             if talk { last = me.clone() }
         }
         if v["isMeta"] == true {
@@ -335,11 +371,11 @@ pub fn read_rows(dir: &Path, id: &str, most: usize) -> Vec<Row> {
         }
         if let Some(t) = typed {
             rows.extend(end(turn.take()));
-            let mut before = places.get(&me).and_then(|p| p.parent.as_ref());
-            while let Some(p) = before.and_then(|b| places.get(b)).filter(|p| !p.talk) { before = p.parent.as_ref() }
-            let files = v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "image" || b["type"] == "document").count();
-            rows.push_back((me.clone(), Row::User(t, Said { id: me.clone(), before: before.cloned(), files })));
+            rows.push_back((me.clone(), Row::User(t, Said { id: me.clone(), before: before(&places, &me), files: pictures(&v["message"]["content"]) })));
             turn = Some((me.clone(), String::new(), Tokens::default(), 0, Default::default()));
+        }
+        if let Some((id, t)) = added {
+            rows.push_back((me.clone(), Row::Added(t, Said { id, before: before(&places, &me), files: pictures(&v["attachment"]["prompt"]) })));
         }
         for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "thinking") {
             let t = b["thinking"].as_str().unwrap_or("").trim();
@@ -368,6 +404,33 @@ pub fn read_rows(dir: &Path, id: &str, most: usize) -> Vec<Row> {
     rows.into_iter().filter(|(id, _)| !gone(id)).map(|r| r.1).collect()
 }
 
+/// What the user sent while Claude was working, with the id it was sent under. Claude Code keeps it as an attachment;
+/// what agents in the background report looks alike.
+fn added(v: &Value) -> Option<(String, String)> {
+    let a = &v["attachment"];
+    if a["type"] != "queued_command" || a["commandMode"].as_str().is_some_and(|m| m != "prompt") {
+        return None;
+    }
+    let id = a["source_uuid"].as_str().or(v["uuid"].as_str())?.to_string();
+    Some((id, said(&serde_json::json!({"message": {"content": a["prompt"]}}))?))
+}
+
+fn pictures(content: &Value) -> usize {
+    content.as_array().into_iter().flatten().filter(|b| b["type"] == "image" || b["type"] == "document").count()
+}
+
+/// The last line of the conversation before this one.
+fn before(places: &HashMap<String, Place>, id: &str) -> Option<String> {
+    let mut at = places.get(id)?.parent.as_ref();
+    while let Some(p) = at.and_then(|b| places.get(b)).filter(|p| !p.talk) { at = p.parent.as_ref() }
+    at.cloned()
+}
+
+/// Where a message that was sent while Claude worked ended up: within the turn, or as one of its own when it came too late.
+pub fn find_added(dir: &Path, id: &str, message: &str) -> Option<Said> {
+    read_rows(dir, id, usize::MAX).into_iter().rev().find_map(|r| match r { Row::User(_, s) | Row::Added(_, s) if s.id == message => Some(s), _ => None })
+}
+
 /// Taken back messages stay in the file, on a branch nothing goes on from. Tells which lines are on such a branch:
 /// between the line and the living branch is a message of the user. (Results of tools used side by side also hang off it.)
 fn taken_back<'a>(places: &'a HashMap<String, Place>, last: &'a str) -> impl Fn(&str) -> bool + 'a {
@@ -391,8 +454,8 @@ fn taken_back<'a>(places: &'a HashMap<String, Place>, last: &'a str) -> impl Fn(
 pub fn files_of(dir: &Path, id: &str, message: &str) -> Vec<(String, String)> {
     let Some(f) = history_dir(dir).and_then(|h| std::fs::File::open(h.join(format!("{id}.jsonl"))).ok()) else { return vec![] };
     std::io::BufRead::lines(std::io::BufReader::new(f)).map_while(Result::ok).filter(|l| l.contains(message))
-        .filter_map(|l| serde_json::from_str::<Value>(&l).ok()).find(|v| v["uuid"] == message)
-        .and_then(|v| Some(v["message"]["content"].as_array()?.iter().filter(|b| b["source"]["type"] == "base64")
+        .filter_map(|l| serde_json::from_str::<Value>(&l).ok()).find(|v| v["uuid"] == message || v["attachment"]["source_uuid"] == message)
+        .and_then(|v| Some(v["message"]["content"].as_array().or(v["attachment"]["prompt"].as_array())?.iter().filter(|b| b["source"]["type"] == "base64")
             .filter_map(|b| Some((b["source"]["media_type"].as_str()?.into(), b["source"]["data"].as_str()?.into()))).collect())).unwrap_or_default()
 }
 
@@ -622,6 +685,37 @@ pub mod key {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn files_go_under_a_message_and_come_back() {
+        for text in ["", "看一下", "两段\n\n都在", "@src/a.rs 改一下"] {
+            for files in [vec![], vec!["D:/资料/报告 1.docx"], vec!["C:/a.zip", "/home/x/夹 子"]] {
+                let t = super::with_files(text, &files);
+                assert_eq!(super::split_files(&t), (text, files), "{t}");
+            }
+        }
+        // Typed by hand, or quoted: not ours.
+        for t in ["看 @\"a b.txt\"", "a\n\n@\"b\" 这个", "x\n\n\"b\"", "@\"\""] { assert_eq!(super::split_files(t), (t, vec![])) }
+        assert_eq!((super::brief("@\"D:/资料/报告.docx\"").as_str(), super::brief("改\n一下\n\n@\"C:/a\"").as_str()), ("报告.docx", "改 一下"));
+    }
+
+    /// A conversation that starts with a long text or a picture was missing from the list.
+    #[test]
+    fn a_long_first_message_still_names_it() {
+        let p = std::env::temp_dir().join(format!("rusel-long-{}.jsonl", std::process::id()));
+        let row = |kind: &str, content: serde_json::Value| serde_json::json!({"type": kind, "timestamp": "2026-12-24T09:00:00Z", "message": {"role": kind, "content": content}}).to_string();
+        let long = format!("开头的几个字\n{}", "很长的一段 ".repeat(20_000));
+        let picture = serde_json::json!([{"type": "image", "source": {"type": "base64", "data": "A".repeat(300_000)}}, {"type": "text", "text": "这张图是什么"}]);
+        for (first, name) in [(long.into(), "开头的几个字 很长的一段"), (picture, "这张图是什么")] {
+            // What was said later isn't the title.
+            std::fs::write(&p, [row("user", first), row("assistant", serde_json::json!([{"type": "text", "text": "好".repeat(60_000)}])), row("user", "后来的话".into())].join("\n")).unwrap();
+            let t = super::title(&p);
+            assert!(t.as_deref().is_some_and(|t| t.starts_with(name)), "{t:?}");
+        }
+        std::fs::write(&p, "{\"type\":\"mode\"}\n".repeat(20_000)).unwrap();
+        assert_eq!(super::title(&p), None);
+        let _ = std::fs::remove_file(&p);
+    }
+
     /// What v0.6 kept under the old name is still there under the new one.
     #[test]
     fn carries_over_the_old_level() {

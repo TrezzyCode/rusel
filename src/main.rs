@@ -1454,8 +1454,10 @@ impl App {
                 for f in ctx.input(|i| i.raw.dropped_files.clone()) {
                     if let Some(p) = f.path { c.attach(&p) }
                 }
+                let over = ctx.input(|i| !i.raw.hovered_files.is_empty());
                 let mid = if covered { mid.with_max_x(panel.left() - 6.0) } else { mid };
                 ui.scope_builder(UiBuilder::new().max_rect(mid).id_salt("mid"), |ui| motion::moved(ui, mid, aside, |ui| fade_in(ui, page, vec2(0.0, 8.0), |ui| c.view(ui, &mut self.sh))));
+                if over { chat::drop_here(ui, mid) }
                 if c.busy && !guide::shown(&ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                     c.interrupt();
                 }

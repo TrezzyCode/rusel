@@ -114,7 +114,7 @@ pub fn glass(ui: &Ui, r: Rect, radius: u8, l: &Look) {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
-    Laptop, Cloud, Machine, Plus, Folder, Send, Stop, Close, Min, Max, Down, Right, Left, Check, Search, Gear, Copy, Terminal, Globe, Key, Mail, Side, Shield, Chart, Export, Import, Face, Link, Info, Fold, More, Plug, Undo, Branch,
+    Laptop, Cloud, Machine, Plus, Folder, Send, Stop, Close, Min, Max, Down, Right, Left, Check, Search, Gear, Copy, Terminal, Globe, Key, Mail, Side, Shield, Chart, Export, Import, Face, Link, Info, Fold, More, Plug, Undo, Branch, File,
 }
 
 pub fn icon(p: &egui::Painter, center: egui::Pos2, size: f32, i: Icon, color: Color32) {
@@ -141,6 +141,7 @@ pub fn icon(p: &egui::Painter, center: egui::Pos2, size: f32, i: Icon, color: Co
         Icon::Machine => { frame(2.6, 2.8, 13.4, 7.4, 1.2); frame(2.6, 8.6, 13.4, 13.2, 1.2); for y in [5.1, 10.9] { p.circle_filled(at(5.0, y), 0.9 * k, color); } }
         Icon::Plus => { line(&[(8.0, 3.0), (8.0, 13.0)]); line(&[(3.0, 8.0), (13.0, 8.0)]) }
         Icon::Folder => shut(&[(2.0, 4.0), (6.0, 4.0), (7.6, 5.8), (14.0, 5.8), (14.0, 12.6), (2.0, 12.6)]),
+        Icon::File => { shut(&[(3.6, 2.2), (9.2, 2.2), (12.4, 5.4), (12.4, 13.8), (3.6, 13.8)]); line(&[(9.2, 2.2), (9.2, 5.4), (12.4, 5.4)]) }
         Icon::Send => { line(&[(8.0, 13.0), (8.0, 3.4)]); line(&[(3.8, 7.4), (8.0, 3.2), (12.2, 7.4)]) }
         Icon::Stop => { p.rect_filled(Rect::from_min_max(at(4.2, 4.2), at(11.8, 11.8)), 1.5 * k, color); }
         Icon::Close => { line(&[(4.0, 4.0), (12.0, 12.0)]); line(&[(12.0, 4.0), (4.0, 12.0)]) }
@@ -514,6 +515,11 @@ pub fn setup(ctx: &egui::Context) {
         });
     }
 }
+
+/// How many pixels wide and high the picture with all drawn characters may grow. It starts small. When it is four
+/// fifths full, egui throws every font away and starts over; a single text with more different characters than
+/// fit makes it do so for every picture. 2048 holds about 12,000 of them.
+pub const SHEET: usize = 4096;
 
 /// The font files in use by path, mapped for as long as the program runs.
 static MAPS: std::sync::Mutex<Vec<(String, &'static memmap2::Mmap)>> = std::sync::Mutex::new(vec![]);

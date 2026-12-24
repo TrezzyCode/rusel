@@ -30,6 +30,9 @@ struct Screen {
     step: f64,
     /// Pages sent to the browser.
     opened: Vec<String>,
+    /// Files over the window, and let go there.
+    held: Vec<egui::HoveredFile>,
+    dropped: Vec<egui::DroppedFile>,
 }
 
 struct Text {
@@ -63,14 +66,14 @@ impl Screen {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, dark);
         app.sh.saved.dark = Some(dark);
-        let mut s = Self { ctx, app, leave: None, size: size.into(), scale, canvas: Canvas::default(), shown: vec![], at: 0.0, shift: false, away: false, step: 0.05, opened: vec![] };
+        let mut s = Self { ctx, app, leave: None, size: size.into(), scale, canvas: Canvas::default(), shown: vec![], at: 0.0, shift: false, away: false, step: 0.05, opened: vec![], held: vec![], dropped: vec![] };
         s.until("登录检查没有完成", |s| s.app.login != crate::engine::Login::Checking);
         s
     }
 
     fn frame(&mut self, events: Vec<Event>) -> FullOutput {
         self.at += self.step;
-        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.at), focused: !self.away, events, modifiers: if self.shift { Modifiers::SHIFT } else { Modifiers::NONE }, max_texture_side: Some(2048), ..Default::default() };
+        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.at), focused: !self.away, events, modifiers: if self.shift { Modifiers::SHIFT } else { Modifiers::NONE }, max_texture_side: Some(crate::theme::SHEET), hovered_files: self.held.clone(), dropped_files: std::mem::take(&mut self.dropped), ..Default::default() };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
         let out = self.ctx.run_ui(raw, |ui| _ = match &mut self.leave {
             Some(l) => shell::App::update(l, ui),
@@ -111,6 +114,13 @@ impl Screen {
         let mut buf = vec![0u32; look.width * look.height];
         self.canvas.draw(&self.ctx, &mut buf, false, look, shapes, &Default::default());
         buf
+    }
+
+    /// Points at something long enough for its explanation.
+    fn rest_on(&mut self, at: Pos2) {
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.at += 1.0;
+        self.settle();
     }
 
     /// Draws until `done`, giving background threads and Claude Code time to answer.
@@ -758,6 +768,36 @@ fn messages_can_be_taken_back() {
     s.until("撤回后没有回答", |s| !s.app.chat().unwrap().busy);
     assert_eq!(answer(&mut s), format!("resume={session} at=00000000-0000-4000-8000-000000000032 fork=False"));
     assert_eq!(ends(&mut s), 12);
+
+    // The button beside the send button explains itself, then asks how far. With one message in the round both are the same.
+    let undo = |s: &mut Screen| s.app.chat().unwrap().undo.unwrap().center();
+    let at = undo(&mut s);
+    s.rest_on(at);
+    assert!(s.says("你的话会回到输入框") && s.says("点击选择回退一步"));
+    s.click(at);
+    assert!(s.says("“where”") && ends(&mut s) == 12);
+    s.press("回退上一步");
+    assert_eq!((ends(&mut s), s.app.chat().unwrap().input.as_str()), (11, "where"));
+    // Further back: what the last one put into the box makes room, what was typed stays.
+    let at = undo(&mut s);
+    s.click(at);
+    s.press("回退上一轮");
+    let first = s.app.chat().unwrap().input.clone();
+    assert!(ends(&mut s) == 10 && first.starts_with("第 11 步") && !first.contains("where"), "{first}");
+    s.app.chat().unwrap().input += "！";
+    let at = undo(&mut s);
+    s.click(at);
+    s.press("回退上一步");
+    let both = s.app.chat().unwrap().input.clone();
+    assert!(ends(&mut s) == 9 && both.starts_with("第 10 步") && both.ends_with(&format!("{first}！")), "{both}");
+
+    // Back to the whole conversation.
+    s.app.chat().unwrap().input.clear();
+    for n in 10..=12 {
+        s.say("where");
+        s.until("没有回答", |s| !s.app.chat().unwrap().busy);
+        assert_eq!(ends(&mut s), n);
+    }
 
     // An older one asks first.
     let (mark, older) = marks(&mut s);
@@ -2939,4 +2979,230 @@ fn pictures_for_the_readme() {
     s.app.own.ledger.as_mut().unwrap().models = used(&folders[0]).into_iter().take(2).map(|mut m| { m.talks.truncate(3); m }).collect();
     shoot(&mut s, "usage");
     shell::App::on_exit(&mut s.app);
+}
+
+/// One step back takes only the message that was added while Claude worked; one round takes all of it, agents included.
+/// The file is what the real Claude Code writes. Its answer to `where` tells from which place it goes on.
+#[test]
+fn a_step_or_a_round_goes_back() {
+    use crate::chat::Item;
+    let Some(dir) = out_dir() else { return };
+    let mut s = Screen::new([1000.0, 700.0], 1.0, true);
+    s.app.show(true, false);
+    let folder = s.app.sh.saved.folders[0].clone();
+    let id = |n: u32| format!("bbbbbbbb-0000-4000-8000-{n:012}");
+    let row = |n: u32, up: u32, kind: &str, content: Value| {
+        let mut v = json!({"uuid": id(n), "parentUuid": if up == 0 { Value::Null } else { id(up).into() }, "type": kind, "timestamp": format!("2026-12-24T09:00:{n:02}.000Z"), "isSidechain": false});
+        if kind == "attachment" { v["attachment"] = content } else { v["message"] = json!({"role": kind, "id": format!("m{n}"), "content": content}) }
+        v.to_string()
+    };
+    let text = |t: &str| json!([{"type": "text", "text": t}]);
+    let call = |n: u32, name: &str| json!([{"type": "tool_use", "id": format!("t{n}"), "name": name, "input": {"description": "look around", "prompt": "x", "command": "ls"}}]);
+    let done = |n: u32| json!([{"type": "tool_result", "tool_use_id": format!("t{n}"), "content": "ok"}]);
+    let queued = |n: u32, mode: &str, t: &str| json!({"type": "queued_command", "prompt": text(t), "source_uuid": id(n + 50), "commandMode": mode});
+    let rows = [
+        row(1, 0, "user", text("第一轮的问题")), row(2, 1, "assistant", text("第一轮的回答")),
+        row(3, 2, "user", text("第二轮：先查一遍")), row(4, 3, "assistant", call(4, "Agent")), row(5, 4, "user", done(4)),
+        row(6, 5, "attachment", json!({"type": "date", "date": "2026-12-24"})),
+        row(7, 6, "attachment", queued(7, "task-notification", "agent done")), row(8, 7, "attachment", queued(8, "prompt", "补充：顺便看测试")),
+        row(9, 8, "assistant", call(9, "Bash")), row(10, 9, "user", done(9)),
+        row(11, 10, "attachment", queued(11, "prompt", "再补充：也看文档\n\n@\"/etc/hostname\"")), row(12, 11, "assistant", text("第二轮的回答")),
+    ];
+    let session = id(99);
+    let file = crate::store::history_dir(&folder).unwrap().join(format!("{session}.jsonl"));
+    std::fs::write(&file, rows.join("\n") + "\n").unwrap();
+    let open = |s: &mut Screen| {
+        let past = crate::store::Past { id: session.clone(), title: "两种撤回".into(), at: std::time::SystemTime::now() };
+        let c = crate::chat::Chat::resume(900, folder.clone(), &past, past.title.clone(), &s.app.sh);
+        s.app.chats.retain(|c| c.no != 900);
+        s.app.chats.push(c);
+        s.app.now = Some(900);
+        s.settle();
+    };
+    let said = |s: &mut Screen| s.app.chat().unwrap().items.iter().filter_map(|i| match i { Item::User(t, _) => Some(crate::store::brief(t)), _ => None }).collect::<Vec<_>>();
+    let back = |s: &mut Screen, which: &str| {
+        s.settle();
+        let at = s.app.chat().unwrap().undo.unwrap().center();
+        s.click(at);
+        s.press(which);
+    };
+    let ask = |s: &mut Screen| {
+        s.app.chat().unwrap().input.clear();
+        s.app.chat().unwrap().pictures.clear();
+        s.say("where");
+        s.until("没有回答", |s| !s.app.chat().unwrap().busy);
+        s.app.chat().unwrap().items.iter().rev().find_map(|i| match i { Item::Reply(t) => Some(t.clone()), _ => None }).unwrap()
+    };
+    let all = ["第一轮的问题", "第二轮：先查一遍", "补充：顺便看测试", "再补充：也看文档"];
+    let goes_on = |n: u32| format!("resume={session} at={} fork=False", id(n));
+
+    open(&mut s);
+    assert_eq!(said(&mut s), all);
+    let at = s.app.chat().unwrap().undo.unwrap().center();
+    s.click(at);
+    assert!(s.says("“再补充：也看文档”") && s.says("“第二轮：先查一遍”") && s.says("你的话会回到输入框，文件不变"));
+    let bad = check(&mut s, "undo-menu", true, true, &dir);
+    assert!(bad.is_empty(), "{bad:?}");
+    s.key(Key::Escape);
+
+    // Step by step: only the last message, with its file, then the one before.
+    back(&mut s, "回退上一步");
+    let c = s.app.chat().unwrap();
+    assert_eq!((c.input.as_str(), c.pictures.iter().map(|p| p.data.as_str()).collect::<Vec<_>>()), ("再补充：也看文档", vec!["/etc/hostname"]));
+    assert_eq!(said(&mut s), all[..3]);
+    back(&mut s, "回退上一步");
+    let c = s.app.chat().unwrap();
+    assert_eq!((c.input.as_str(), c.pictures.len()), ("补充：顺便看测试", 0));
+    assert_eq!(said(&mut s), all[..2]);
+    assert!(s.app.chat().unwrap().items.iter().any(|i| matches!(i, Item::Tool { name, .. } if name == "Agent")), "the agent's work went too");
+    assert_eq!(ask(&mut s), goes_on(5));
+
+    // What is left of the round can go as a whole.
+    open(&mut s);
+    back(&mut s, "回退上一步");
+    s.app.chat().unwrap().input.clear();
+    s.app.chat().unwrap().pictures.clear();
+    back(&mut s, "回退上一轮");
+    assert_eq!(s.app.chat().unwrap().input, "第二轮：先查一遍\n\n补充：顺便看测试");
+    assert_eq!(said(&mut s), all[..1]);
+
+    // The whole round at once: nothing typed in it is lost, and nothing of the agent stays.
+    open(&mut s);
+    back(&mut s, "回退上一轮");
+    let c = s.app.chat().unwrap();
+    assert_eq!((c.input.as_str(), c.pictures.len()), ("第二轮：先查一遍\n\n补充：顺便看测试\n\n再补充：也看文档", 1));
+    assert!(!c.items.iter().any(|i| matches!(i, Item::Tool { .. })) && said(&mut s) == all[..1]);
+    assert_eq!(ask(&mut s), goes_on(2));
+
+    // Read again after going on from within the round: what was taken back stays away.
+    let more = [row(20, 10, "user", text("换个方向")), row(21, 20, "assistant", text("好"))];
+    std::fs::write(&file, rows.iter().chain(&more).cloned().collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    open(&mut s);
+    assert_eq!(said(&mut s), [all[0], all[1], all[2], "换个方向"]);
+    assert!(!s.app.chat().unwrap().items.iter().any(|i| matches!(i, Item::Reply(t) if t == "第二轮的回答")));
+    shell::App::on_exit(&mut s.app);
+}
+
+/// Whatever is dropped or chosen becomes a card with its name. The path only goes to Claude.
+#[test]
+fn files_come_along() {
+    use crate::chat::Item;
+    let Some(dir) = out_dir() else { return };
+    let mut s = Screen::new([1000.0, 700.0], 1.0, true);
+    s.app.show(true, false);
+    let folder = s.app.sh.saved.folders[0].clone();
+    s.app.new_chat(folder);
+    s.settle();
+    let from = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("别处");
+    std::fs::create_dir_all(from.join("资料 夹")).unwrap();
+    let names = ["会议 记录.docx", "数据.xlsx", "main.rs", "资料 夹"];
+    names[..3].iter().for_each(|n| std::fs::write(from.join(n), "x").unwrap());
+    let drop = |s: &mut Screen, names: &[&str]| {
+        s.held = names.iter().map(|n| egui::HoveredFile { path: Some(from.join(n)), ..Default::default() }).collect();
+        assert!(s.says("松开鼠标，添加到对话"));
+        s.held.clear();
+        s.dropped = names.iter().map(|n| egui::DroppedFile { path: Some(from.join(n)), ..Default::default() }).collect();
+        s.settle();
+    };
+    let home = from.to_string_lossy().into_owned();
+    drop(&mut s, &names);
+    drop(&mut s, &names[..1]);
+    assert_eq!(s.app.chat().unwrap().pictures.len(), 4, "the same file twice");
+    assert!(s.app.chat().unwrap().input.is_empty() && names.iter().all(|n| s.says(n)) && !s.says(&home));
+    let mut bad = check(&mut s, "files-in-the-box", true, false, &dir);
+    // Files alone are a message.
+    s.app.chat().unwrap().focus = true;
+    s.settle();
+    s.key(Key::Enter);
+    s.until("没有回答", |s| s.app.chat().unwrap().items.len() > 1 && !s.app.chat().unwrap().busy);
+    let sent = |s: &mut Screen| s.app.chat().unwrap().items.iter().rev().find_map(|i| match i { Item::User(t, _) => Some(t.clone()), _ => None }).unwrap();
+    assert_eq!(sent(&mut s), names.iter().map(|n| format!("@\"{home}/{n}\"")).collect::<Vec<_>>().join("\n"));
+    assert!(s.app.chat().unwrap().title.starts_with("会议 记录.docx") && !s.says(&home));
+
+    // With words, and gone before it was sent.
+    drop(&mut s, &names[2..3]);
+    std::fs::remove_file(from.join("main.rs")).unwrap();
+    s.app.chat().unwrap().input = "run".into();
+    s.app.chat().unwrap().focus = true;
+    s.settle();
+    s.key(Key::Enter);
+    assert!(s.says("找不到“main.rs”") && s.app.chat().unwrap().input == "run");
+    s.app.chat().unwrap().pictures.clear();
+    drop(&mut s, &names[1..2]);
+    s.app.chat().unwrap().input = "看一下这个表".into();
+    s.app.chat().unwrap().focus = true;
+    s.settle();
+    s.key(Key::Enter);
+    s.until("没有回答", |s| !s.app.chat().unwrap().busy);
+    assert_eq!(sent(&mut s), format!("看一下这个表\n\n@\"{home}/数据.xlsx\""));
+    let at = Pos2::new(s.size.x * 0.6, s.size.y * 0.4);
+    s.frame(vec![Event::PointerMoved(at)]);
+    s.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 9000.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE }]);
+    bad.extend(check(&mut s, "files-sent", true, false, &dir));
+    assert!(bad.is_empty(), "{bad:?}");
+
+    // Taken back, they are cards again.
+    let at = s.app.chat().unwrap().undo.unwrap().center();
+    s.click(at);
+    s.press("回退上一步");
+    let c = s.app.chat().unwrap();
+    assert_eq!((c.input.as_str(), c.pictures.len(), c.pictures[0].name.as_str()), ("看一下这个表", 1, "数据.xlsx"));
+    shell::App::on_exit(&mut s.app);
+}
+
+/// Every letter in view has to be in the picture. The renderer leaves out a whole batch once a box in it is too tall.
+#[test]
+fn long_messages_stay() {
+    use crate::chat::Item;
+    if std::env::var_os("RUSEL_UI_OUT").is_none() {
+        return;
+    }
+    let lines = |n: usize| (1..=n).map(|i| format!("{i} 行：ab①★12３")).collect::<Vec<_>>().join("\n");
+    // More different characters than the picture of all characters once held; that made every frame take seconds.
+    let many: String = (0..12_500).map(|i| char::from_u32(0x4e00 + i).unwrap()).collect();
+    for (scale, texts_of) in [(1.0, vec![lines(3000), many]), (1.5, vec![lines(400), lines(9)]), (2.0, vec![lines(300), format!("```\n{}\n```", lines(700))])] {
+        let mut s = Screen::new([1000.0, 640.0], scale, true);
+        s.app.show(true, false);
+        let folder = s.app.sh.saved.folders[0].clone();
+        s.app.new_chat(folder);
+        s.app.chat().unwrap().items = vec![Item::User("第一句".into(), 0), Item::Reply("好的，**这是**回答。".into())];
+        for t in texts_of {
+            let quote = format!("> {}\n\n```\n{}\n```\n\n说完了。", lines(500).replace('\n', "\n> "), lines(500));
+            s.app.chat().unwrap().items.extend([Item::User(t, 0), Item::Reply(quote)]);
+        }
+        let look = |s: &mut Screen, place: &str| {
+            let mut out = s.settle();
+            let shapes = std::mem::take(&mut out.shapes);
+            let all = texts(&shapes);
+            let w = s.look(&out).width;
+            let picture = s.paint(&out, shapes);
+            assert!(s.ctx.fonts(|f| f.font_atlas_fill_ratio()) < 0.7, "the picture of all characters is nearly full");
+            let mut seen = 0;
+            for t in &all {
+                let view = t.clip.shrink(24.0).intersect(Rect::from_min_size(Pos2::ZERO, s.size).shrink(24.0));
+                for (at, _, _) in t.glyphs.iter().filter(|g| view.contains(g.0)).step_by(7) {
+                    // Around the letter's middle lie at least two shades, unless it is missing.
+                    let (x, y) = ((at.x * scale) as usize, (at.y * scale) as usize);
+                    let r = (9.0 * scale) as usize;
+                    let around = (y - r..y + r).flat_map(|y| picture[y * w + x - r..y * w + x + r].iter());
+                    let light = around.map(|p| p >> 8 & 255);
+                    let (low, high) = (light.clone().min().unwrap(), light.max().unwrap());
+                    assert!(high - low > 40, "{place}, scale {scale}: nothing painted at {at:?} for {}", short(&t.text));
+                    seen += 1;
+                }
+            }
+            assert!(seen > 40, "{place}: only {seen} letters in view");
+        };
+        look(&mut s, "bottom");
+        for k in 0..12 {
+            let at = Pos2::new(s.size.x * 0.6, s.size.y * 0.4);
+            let by = if k == 0 { 500.0 } else { 7000.0 };
+            s.frame(vec![Event::PointerMoved(at)]);
+            s.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, by), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE }]);
+            look(&mut s, &format!("step {k}"));
+        }
+        let t = Instant::now();
+        s.frame(vec![]);
+        assert!(t.elapsed() < Duration::from_secs(2), "a frame takes {:?}", t.elapsed());
+    }
 }

@@ -262,7 +262,7 @@ fn text(title: &str, rows: Vec<Row>) -> String {
     };
     for r in rows {
         match r {
-            Row::User(s, _) => { turn(&mut t, true); t += &format!("{s}\n\n"); }
+            Row::User(s, _) | Row::Added(s, _) => { turn(&mut t, true); t += &format!("{s}\n\n"); }
             Row::Event(Event::TextDone(s)) => { turn(&mut t, false); t += &format!("{s}\n\n"); }
             Row::Event(Event::Tool { name, detail, .. }) => { turn(&mut t, false); t += &format!("- {name} `{}`\n\n", detail.replace(['`', '\n'], " ")); }
             _ => {}

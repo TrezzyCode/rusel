@@ -37,6 +37,63 @@ pub struct Picture {
     pub data: String,
 }
 
+impl Picture {
+    const FILE: &str = "file";
+    const FOLDER: &str = "folder";
+
+    /// A file or folder by its place; `data` is the path.
+    pub fn path(path: &str, folder: bool) -> Self {
+        Self { name: store::file_name(path).into(), kind: if folder { Self::FOLDER } else { Self::FILE }.into(), data: path.into() }
+    }
+
+    /// Back from a saved message, which doesn't keep the name.
+    pub fn saved((kind, data): (String, String)) -> Self {
+        Self { name: if kind == "application/pdf" { "PDF" } else { tr("图片") }.into(), kind, data }
+    }
+
+    pub fn is_path(&self) -> bool {
+        [Self::FILE, Self::FOLDER].contains(&self.kind.as_str())
+    }
+}
+
+/// Height of a file's card.
+const CARD: f32 = 28.0;
+
+/// A file as a small card. Says whether its "×" was clicked, if it has one.
+fn card_of(ui: &mut Ui, folder: bool, name: &str, path: &str, close: bool) -> bool {
+    let l = look(ui);
+    let g = cut(ui, name, FontId::proportional(13.0), l.ink, 240.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + if close { 57.0 } else { 39.0 }, CARD), Sense::hover());
+    ui.painter().rect_filled(r, 8, l.soft);
+    icon(ui.painter(), pos2(r.left() + 16.0, r.center().y), 14.0, if folder { Icon::Folder } else { Icon::File }, l.dim);
+    ui.painter().galley(pos2(r.left() + 29.0, r.center().y - g.size().y / 2.0), g, l.ink);
+    if !path.is_empty() { resp.on_hover_text(path); }
+    let x = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(22.0, 22.0));
+    close && ui.scope_builder(egui::UiBuilder::new().max_rect(x), |ui| icon_button(ui, Icon::Close, 22.0, tr("移除")).clicked()).inner
+}
+
+/// The files of a sent message, in rows that end at the right edge like the message itself.
+fn cards(ui: &mut Ui, files: &[&str]) {
+    let font = FontId::proportional(13.0);
+    let wide = |ui: &Ui, f: &&str| cut(ui, store::file_name(f), font.clone(), egui::Color32::WHITE, 240.0).size().x + 39.0 + 6.0;
+    let mut rest = files;
+    while !rest.is_empty() {
+        let (mut n, mut w) = (0, 0.0);
+        while let Some(f) = rest.get(n) {
+            let more = wide(ui, f);
+            if n > 0 && w + more > ui.available_width() { break }
+            (n, w) = (n + 1, w + more);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add_space((ui.available_width() - w + 6.0).max(0.0));
+            for f in &rest[..n] { card_of(ui, false, store::file_name(f), f, false); }
+        });
+        ui.add_space(6.0);
+        rest = &rest[n..];
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Connect {
     Line,
@@ -158,7 +215,7 @@ pub struct Chat {
     /// The turn that runs: the item with its message, and that message's place.
     pub turn: Option<(usize, Said)>,
     /// The newest message, and what the running turn has used.
-    leaf: Option<String>,
+    pub leaf: Option<String>,
     spent: Tokens,
     /// The next message goes on from here instead of from the end.
     pub cut: Option<String>,
@@ -171,6 +228,10 @@ pub struct Chat {
     pub ask_back: Option<(usize, bool, usize)>,
     /// Where the list should scroll to.
     jump: Option<f32>,
+    /// Messages that joined a turn while it ran, by their place in the list.
+    pub added: Vec<(usize, Said)>,
+    /// What the last message taken back put into the box: its text, and how many pictures.
+    pub undone: (String, usize),
     /// The width and the amount of detail the heights in `tall` are for.
     wide: (f32, (u8, bool)),
     pub input: String,
@@ -208,6 +269,7 @@ pub struct Chat {
     pub usage: Option<Value>,
     /// The ring in the message box, whether its window is open, and whether that just happened.
     pub gauge: Option<Rect>,
+    pub undo: Option<Rect>,
     pub gauge_open: bool,
     pub gauge_new: bool,
     pub mcp: Option<Value>,
@@ -246,11 +308,11 @@ impl Chat {
         let s = &sh.saved;
         let talk = dir == store::talk_dir();
         Self {
-            no, dir, talk, session: None, title: String::new(), items: vec![], tall: vec![], drawn: (0, 0), born: vec![], came: 0.0, push: (0.0, 0.0, 0.0), wide: (0.0, (0, false)), turn: None, leaf: None, spent: Tokens::default(), cut: None, fork: None, branch: None, undoing: None, ask_back: None, jump: None, input: String::new(), focus: true,
+            no, dir, talk, session: None, title: String::new(), items: vec![], tall: vec![], drawn: (0, 0), born: vec![], came: 0.0, push: (0.0, 0.0, 0.0), wide: (0.0, (0, false)), turn: None, leaf: None, spent: Tokens::default(), cut: None, fork: None, branch: None, undoing: None, ask_back: None, jump: None, undone: Default::default(), added: vec![], input: String::new(), focus: true,
             engine: None, run: 0, tx, rx, busy: false, since: Instant::now(), open_text: false, last_active: Instant::now(),
             mode: if talk { "default".into() } else { s.mode.clone() }, model: s.model.clone(), effort: s.effort.clone(), persona: s.persona.clone(), personas: vec![], stale: false,
             line: String::new(), older: false, sent: None, down: None, tried: vec![], asks: vec![], picks: BTreeMap::new(), other: BTreeMap::new(),
-            pictures: vec![], suggest: String::new(), context: None, usage: None, gauge: None, gauge_open: false, gauge_new: false, mcp: None, cost: 0.0, todos: vec![], background: 0,
+            pictures: vec![], suggest: String::new(), context: None, usage: None, gauge: None, undo: None, gauge_open: false, gauge_new: false, mcp: None, cost: 0.0, todos: vec![], background: 0,
             unread: false, worktree: false, more_dirs: vec![], files: None, coming: None, pick: 0, follow: false, typed: String::new(), find: String::new(), cloud: false, repo: None, sent_off: false, closed_menu: String::new(), ask_bypass: false, ask_connect: false, notice: false, touched: true,
         }
     }
@@ -262,6 +324,10 @@ impl Chat {
                 Row::User(t, s) => {
                     c.items.push(Item::User(t, s.files));
                     c.turn = Some((c.items.len() - 1, s));
+                }
+                Row::Added(t, s) => {
+                    c.added.push((c.items.len(), s.clone()));
+                    c.items.push(Item::User(t, s.files));
                 }
                 Row::End(upto, used, at) => c.end_turn(upto, used, at),
                 Row::Event(e) => c.apply(e),
@@ -321,8 +387,8 @@ impl Chat {
             self.session = None;
         }
         self.input_kept(|c| {
-            c.input = s.text;
-            c.pictures = s.pictures.into_iter().map(|(kind, data)| Picture { name: String::new(), kind, data }).collect();
+            c.pictures = s.pictures.into_iter().map(Picture::saved).collect();
+            c.put_back(&s.text);
             c.post(sh);
         });
         self.note(tf!("{}，重新发送了。", why), false);
@@ -336,6 +402,13 @@ impl Chat {
         }
         self.note(why, true);
         self.notice = true;
+    }
+
+    /// A sent message back into the box, its files as cards again.
+    pub fn put_back(&mut self, t: &str) {
+        let (text, files) = store::split_files(t);
+        self.input = text.into();
+        self.pictures.extend(files.iter().map(|f| Picture::path(f, Path::new(f).is_dir())));
     }
 
     /// Runs `f` and gives back what the user has typed since.
@@ -433,12 +506,18 @@ impl Chat {
         if text.is_empty() && self.pictures.is_empty() {
             return;
         }
+        if let Some(p) = self.pictures.iter().find(|p| p.is_path() && !Path::new(&p.data).exists()) {
+            let name = p.name.clone();
+            return self.note(tf!("没有发出去：找不到“{}”，它可能被移走或删掉了。移除它再发送。", name), true);
+        }
         self.ask_connect = sh.out && !place::is_far(&self.dir);
         if !self.ensure(sh) {
             return;
         }
         let id = foot::new_id();
-        let pics: Vec<_> = self.pictures.iter().map(|p| (p.kind.clone(), p.data.clone())).collect();
+        let files: Vec<_> = self.pictures.iter().filter(|p| p.is_path()).map(|p| p.data.as_str()).collect();
+        let text = store::with_files(&text, &files);
+        let pics: Vec<_> = self.pictures.iter().filter(|p| !p.is_path()).map(|p| (p.kind.clone(), p.data.clone())).collect();
         if let Err(e) = self.engine.as_mut().unwrap().send(&id, &text, &pics) {
             self.release();
             return self.note(tf!("没有发出去：{}。内容还在输入框里，可以重发。", e), true);
@@ -451,6 +530,8 @@ impl Chat {
         if !self.busy {
             self.turn = Some((self.items.len(), Said { id, before: self.cut.clone().or(self.leaf.clone()), files: pics.len() }));
             self.spent = Tokens::default();
+        } else {
+            self.added.push((self.items.len(), Said { id, before: None, files: pics.len() }));
         }
         self.items.push(Item::User(text, pics.len()));
         self.input.clear();
@@ -704,8 +785,9 @@ impl Chat {
         }
     }
 
+    /// Pictures and PDFs go along as they are; of anything else Claude Code gets the path and reads it on this computer.
     pub fn attach(&mut self, p: &Path) {
-        let kind = match p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
+        let kind = match p.extension().and_then(|e| e.to_str()).filter(|_| !p.is_dir()).unwrap_or("").to_lowercase().as_str() {
             "png" => "image/png",
             "jpg" | "jpeg" => "image/jpeg",
             "gif" => "image/gif",
@@ -713,12 +795,13 @@ impl Chat {
             "pdf" => "application/pdf",
             _ if place::is_far(&self.dir) => return self.note(tr("这个项目在另一台电脑上，那里读不到这个文件。图片和 PDF 可以直接发。"), true),
             _ => {
-                let shown = p.strip_prefix(&self.dir).unwrap_or(p).to_string_lossy().replace('\\', "/");
-                let gap = if self.input.is_empty() || self.input.ends_with(char::is_whitespace) { "" } else { " " };
-                self.input += &if shown.contains(' ') { format!("{gap}@\"{shown}\" ") } else { format!("{gap}@{shown} ") };
+                let path = p.to_string_lossy().replace('\\', "/");
+                if !self.pictures.iter().any(|x| x.is_path() && x.data == path) { self.pictures.push(Picture::path(&path, p.is_dir())) }
+                self.focus = true;
                 return;
             }
         };
+        self.focus = true;
         match std::fs::read(p) {
             Ok(b) if b.len() > 20 << 20 => self.note(tr("文件超过 20 MB，没有添加。"), true),
             Ok(b) => {
@@ -730,7 +813,12 @@ impl Chat {
     }
 
     pub fn paste_picture(&mut self) {
-        let Some(img) = arboard::Clipboard::new().ok().and_then(|mut c| c.get_image().ok()) else { return };
+        let Ok(mut board) = arboard::Clipboard::new() else { return };
+        // Copied in the file manager.
+        if let Some(files) = board.get().file_list().ok().filter(|f| !f.is_empty()) {
+            return files.iter().for_each(|p| self.attach(p));
+        }
+        let Ok(img) = board.get_image() else { return };
         let mut out = vec![];
         let mut e = png::Encoder::new(&mut out, img.width as u32, img.height as u32);
         e.set_color(png::ColorType::Rgba);
@@ -904,6 +992,7 @@ impl Chat {
     pub fn cut_at(&mut self, i: usize) {
         self.items.truncate(i);
         self.tall.truncate(i);
+        self.added.retain(|a| a.0 < i);
         self.todos.clear();
         self.suggest.clear();
         self.turn = None;
@@ -1131,14 +1220,7 @@ impl Chat {
                 ui.horizontal_wrapped(|ui| {
                     let mut gone = None;
                     for (i, p) in self.pictures.iter().enumerate() {
-                        egui::Frame::new().fill(l.soft).corner_radius(8).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(small(&p.name, l.ink));
-                                if icon_button(ui, Icon::Close, 22.0, tr("移除")).clicked() {
-                                    gone = Some(i);
-                                }
-                            });
-                        });
+                        if ui.push_id(i, |ui| card_of(ui, p.kind == Picture::FOLDER, &p.name, if p.is_path() { &p.data } else { "" }, true)).inner { gone = Some(i) }
                     }
                     if let Some(i) = gone {
                         self.pictures.remove(i);
@@ -1163,12 +1245,13 @@ impl Chat {
             }
             let enter = send;
             ui.add_space(2.0);
+            let undo = self.last_turn();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 // In the cloud, claude.ai asks for these.
                 if !self.cloud {
                     // Beside the ring and the button; what doesn't fit goes to a line of its own.
-                    let room = (ui.available_width() - 80.0).max(120.0);
+                    let room = (ui.available_width() - if undo.is_some() { 118.0 } else { 80.0 }).max(120.0);
                     ui.allocate_ui_with_layout(vec2(room, 30.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
                         ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
                         self.add_menu(ui);
@@ -1191,6 +1274,7 @@ impl Chat {
                         if self.cloud { self.send_off(ui.ctx(), sh) } else { self.send(sh) }
                         self.focus = true;
                     }
+                    if let Some(i) = undo { self.undo_menu(ui, sh, i) }
                     let (part, tip) = match &self.context {
                         Some(c) => {
                             let (u, m) = (c["used"].as_f64().unwrap_or(0.0), c["max"].as_f64().unwrap_or(1.0).max(1.0));
@@ -1366,8 +1450,17 @@ impl Chat {
 }
 
 fn store_title(t: &str) -> String {
-    let line = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = store::brief(t);
     if line.is_empty() { tr("图片").into() } else { line.chars().take(60).collect() }
+}
+
+/// Shown while files are held over the window.
+pub fn drop_here(ui: &Ui, r: Rect) {
+    let (l, r) = (look(ui), r.shrink(10.0));
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, "drop".into()));
+    p.rect(r, 16, l.menu.gamma_multiply(0.92), Stroke::new(1.5_f32, l.accent), egui::StrokeKind::Inside);
+    icon(&p, r.center() - vec2(0.0, 22.0), 26.0, Icon::File, l.accent);
+    p.text(r.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, tr("松开鼠标，添加到对话"), bold(16.0), l.ink);
 }
 
 /// The ring that shows how full the conversation is; a click tells more.
@@ -1450,7 +1543,12 @@ fn draw(ui: &mut Ui, item: &mut Item, much: (u8, bool), dir: &Path) {
     match item {
         Item::User(t, pics) => {
             let full = ui.available_width();
-            let mut job = egui::text::LayoutJob::single_section(t.clone(), egui::TextFormat { font_id: FontId::proportional(15.0), color: l.ink, line_height: Some(23.0), ..Default::default() });
+            let (t, files) = store::split_files(t);
+            if !files.is_empty() {
+                cards(ui, &files);
+                if t.is_empty() && *pics == 0 { return }
+            }
+            let mut job = egui::text::LayoutJob::single_section(t.to_string(), egui::TextFormat { font_id: FontId::proportional(15.0), color: l.ink, line_height: Some(23.0), ..Default::default() });
             job.wrap.max_width = full * 0.86 - 28.0;
             let g = ui.fonts_mut(|f| f.layout_job(job));
             let w = g.size().x.max(if *pics > 0 { 130.0 } else { 0.0 });

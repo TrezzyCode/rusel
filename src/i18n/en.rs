@@ -1,6 +1,9 @@
 //! English, by the Chinese text in the code. `{s}` is the plural s of the number before it.
 
-pub const TEXT: [(&str, &str); 1140] = [
+pub const TEXT: [(&str, &str); 1156] = [
+    ("很长的消息不再让对话变成空白", "Very long messages no longer leave the chat blank"),
+    ("发送按钮旁边可以撤回：回退上一步，或回退上一整轮", "Take back right next to the send button: one step, or the whole last round"),
+    ("第一条消息很长时，对话不再从左边的列表里消失", "Chats that start with a very long message no longer go missing from the list"),
     ("设置 > 通用里可以把 Rusel 的图标放到桌面，也可以拿掉", "Settings > General can put a Rusel icon on your desktop, or take it away"),
     ("桌面图标", "Desktop icon"),
     ("放在桌面", "Show"),
@@ -984,6 +987,19 @@ pub const TEXT: [(&str, &str); 1140] = [
     ("复制回答", "Copy the answer"),
     ("Claude 正在工作，先停止再撤回", "Claude is working. Stop it first, then take the message back"),
     ("撤回这句话，放回输入框重新编辑\n按住 Shift：同时还原从这句起改过的文件", "Take this message back and edit it again\nHold Shift to also restore the files changed since"),
+    ("撤回\n你的话会回到输入框，可以改了再发\n点击选择回退一步，还是整轮", "Take back\nYour message goes back into the box, so you can change it and send it again\nClick to choose: one step or the whole round"),
+    ("没有撤回：找不到这句话在记录里的位置。可以用“回退上一轮”。", "Nothing was taken back: this message has no place in the saved chat. You can go back one round instead."),
+    ("只撤回了对话。中途补发的话没有自己的文件记录，要还原文件请按住 Shift 点“回退上一轮”。", "Only the chat went back. A message added midway has no record of the files. To restore them, hold Shift and go back one round."),
+    ("回退上一步", "Go back one step"),
+    ("撤回最后发的那一句和它之后的内容，前面的都保留", "Takes back the last message you sent and what came after it"),
+    ("回退上一轮", "Go back one round"),
+    ("撤回上一整轮，包括子代理和中途补发的话", "Takes back the whole last round, with agents and added messages"),
+    ("你的话会回到输入框，可以改了再发。", "Your message goes back into the box, so you can change it and send it again."),
+    ("你的话会回到输入框，文件不变。\n要还原文件，按住 Shift 点“回退上一轮”。", "Your message goes back into the box. Files stay as they are.\nTo restore files, hold Shift and go back one round."),
+    ("你的话会回到输入框，文件不变。\n按住 Shift 点，会同时还原改过的文件。", "Your message goes back into the box. Files stay as they are.\nHold Shift to also restore the changed files."),
+    ("松开鼠标，添加到对话", "Drop to add to the chat"),
+    ("没有发出去：找不到“{}”，它可能被移走或删掉了。移除它再发送。", "Not sent: “{}” can't be found. It may have been moved or deleted. Remove it and send again."),
+    ("拖进来或粘贴的文件和文件夹显示成附件，不再是一段路径", "Files and folders you drop or paste show as attachments, no longer as a path"),
     ("在新对话中分支", "Branch into a new chat"),
     ("用量 {}", "{} tokens"),
     ("这一轮用掉的 tokens\n新输入 {}，缓存 {}，输出 {}", "Tokens used in this turn\nNew input {}, cached {}, output {}"),

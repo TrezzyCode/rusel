@@ -193,7 +193,7 @@ impl<A: App, F: FnOnce(&Context, bool) -> A> Shell<A, F> {
         }
         let surface = softbuffer::Surface::new(&self.display, window.clone()).map_err(|e| e.to_string())?;
         let scale = Some(window.scale_factor() as f32);
-        let input = egui_winit::State::new(self.ctx.clone(), ViewportId::ROOT, &window, scale, None, Some(2048));
+        let input = egui_winit::State::new(self.ctx.clone(), ViewportId::ROOT, &window, scale, None, Some(crate::theme::SHEET));
         let dark = window.theme() == Some(Theme::Dark);
         self.win = Some(Win { surface, input, window, dark: None, edge: None, ctrl: false });
         if let Some(make) = self.make.take() {
