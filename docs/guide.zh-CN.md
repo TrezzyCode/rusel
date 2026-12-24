@@ -265,7 +265,7 @@ Rusel 在打开时和之后每 12 小时到 GitHub 看一次有没有新版，�
 
 ## 内存
 
-Rusel 自己的窗口空闲时约 17 MB，同时跑 1 到 16 个长任务时 36 到 51 MB（常驻内存，在 Linux 上量）。Claude Code 工作时另外占 100 多 MB，空闲 3 分钟后停掉归零。见[性能测量](performance.md)。
+Rusel 自己的窗口空闲时约 17 MB，同时跑 1 到 16 个长任务时 36 到 51 MB（常驻内存，在 Linux 上量）。在 Windows 上，空闲时任务管理器显示约 9 MB，Rusel 左下角自己显示约 33 MB，因为它把各个程序共用的内存也算了进去。Claude Code 工作时另外占 100 多 MB，空闲 3 分钟后停掉归零。见[性能测量](performance.md)。
 
 测量和界面检查的脚本在 `bench/`，见 `bench/README.md`。
 

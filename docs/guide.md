@@ -225,7 +225,7 @@ Built-in terminal, web preview, file editor, voice, computer use, pull request m
 
 ## Memory use
 
-Rusel's own window takes about 17 MB when idle and 36 to 51 MB while 1 to 16 long tasks run at once (resident memory, on Linux). Claude Code takes another 100 MB or more while it works, and none once it stops after 3 idle minutes. See [Performance](performance.md).
+Rusel's own window takes about 17 MB when idle and 36 to 51 MB while 1 to 16 long tasks run at once (resident memory, on Linux). On Windows, Task Manager shows about 9 MB when idle, and Rusel itself about 33 MB at the bottom left, because it also counts memory that all programs share. Claude Code takes another 100 MB or more while it works, and none once it stops after 3 idle minutes. See [Performance](performance.md).
 
 ## Build from source
 

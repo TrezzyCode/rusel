@@ -46,6 +46,7 @@ Nothing else should run at the same time.
 |---|---|
 | `compare.py memory -- <program>` | Memory of a program and everything it starts, idle |
 | `compare.py start -- <program>` | Time to the first and to the complete picture |
+| `compare-windows.ps1` | Memory of the official app and Rusel on Windows, both already open (PowerShell 7) |
 | `bench.py <rusel>` | Memory, CPU, size and start time of Rusel's window in fixed scenes |
 | `stress.py <rusel>` | 1 to 16 hard tasks at once, very fast answers, 2,000 old conversations, broken output |
 | `real_tasks.py <test program> <claude> 1 4 8` | The real Claude Code writes, tests and fixes programs at the same time. Only the model is a stand-in |

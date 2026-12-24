@@ -1,8 +1,34 @@
 # Performance
 
-The numbers in the README come from one comparison on 2026-12-23. They show how the two programs differ before you do anything with them. They don't show how much memory a working day takes.
+The numbers in the README come from two comparisons: Linux on 2026-12-23 and Windows on 2026-12-24. They show how the two programs differ before you do anything with them. They don't show how much memory a working day takes.
 
-## Results
+## Windows
+
+One Windows 10 computer (22H2, Intel i5-12400F, 16 GB of memory, GeForce RTX 4060, screen 1920 × 1080). Both programs were restarted and then left alone. We read them 13 times in 60 seconds, starting about 3 minutes after they opened. The table shows the median, with the lowest and highest reading in brackets.
+
+| About 3 minutes after opening | Claude desktop app 19.56994.1 | Rusel 0.11.10 |
+|---|---:|---:|
+| Memory as Task Manager shows it (private working set) | 658 MB (653 to 663) | 8.7 MB (8.7 to 8.8) |
+| Memory reserved (commit) | 803 MB (798 to 808) | 10 MB (9.9 to 10) |
+| Working set, added up | 1,273 MB | 32 MB |
+| Processes | 7 | 1 |
+| Size on disk, installed | 765 MB | 7 MB |
+
+Read these numbers with care:
+
+- **The two weren't equally idle.** The official app was signed in and connected to a conversation. It used 2.3 seconds of processor time in that minute, Rusel none. Rusel was set up with another provider and showed an empty chat.
+- **Claude Code isn't included**, on either side. The one that the official app had started took another 59 MB. Rusel's was asleep.
+- **Rusel shows a higher number itself**, about 33 MB at the bottom left. That is the whole working set, which includes the parts of Windows that all programs share. Task Manager leaves those out.
+- **It was one run on one computer.** Half a minute after opening, the official app took 978 MB and was still falling. After more than 10 hours of use it took 861 MB.
+- The time to open hasn't been measured on Windows.
+
+To repeat it, open both programs, wait 3 minutes and run this in PowerShell 7. It only reads, and needs no administrator rights:
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File bench/compare-windows.ps1 -Out $env:TEMP
+```
+
+## Linux
 
 | Signed out, first screen | Claude desktop app 19.39161.7 | Rusel 0.11.8 |
 |---|---:|---:|
@@ -19,7 +45,7 @@ In its first picture, Rusel says that it is asking Claude Code whether you are s
 
 We use PSS because the official app has nine processes that share memory. PSS counts shared memory once. Adding up resident memory counts it several times and would make the difference look larger.
 
-## How
+### How
 
 - One Linux virtual machine with 4 processors and no graphics card, screen 1280 × 860.
 - The official Linux package from Anthropic, checked against its published checksum, and a release build of Rusel.
@@ -63,8 +89,8 @@ To repeat it: `python3 bench/stress.py /path/to/rusel` and `python3 bench/real_t
 
 ## What the numbers leave out
 
-- **Windows.** It hasn't been measured, and the difference will not be the same there.
+- **Opening on Windows.** Only memory and size were measured there.
 - **Claude Code.** It is a separate program for both apps. In Rusel it takes 100 MB or more while it works, and stops after 3 minutes without use. On disk it takes a little over 300 MB.
-- **Working conversations.** Neither app was signed in. We have no such number for the official app.
+- **Working conversations.** Nobody was writing in either app. We have no such number for the official app.
 - **The official claude.ai page in Chat.** It loads only when you choose it. It runs in WebView2, which uses memory of its own, as any web page does.
-- **A graphics card.** With one, the official app may open faster.
+- **A graphics card.** The Linux computer had none. With one, the official app may open faster.

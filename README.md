@@ -119,14 +119,15 @@ You need one of these: a paid Claude plan, an Anthropic API key, or [another pro
 
 ## Performance
 
-| Signed out, first screen | Claude desktop app | Rusel |
+| | Claude desktop app | Rusel |
 |---|---:|---:|
-| Memory when idle | 510 MB | **13 MB** |
-| Processes | 9 | **1** |
-| Time to open | 1.30 s | **0.27 s** |
-| Size on disk | 694 MB | **8 MB** |
+| Memory on Windows, 3 minutes after opening | 658 MB | **9 MB** |
+| Memory on Linux, when idle | 510 MB | **13 MB** |
+| Processes on Windows | 7 | **1** |
+| Time to open, on Linux | 1.30 s | **0.27 s** |
+| Size on disk, on Windows | 765 MB | **7 MB** |
 
-Measured on one Linux computer without a graphics card: version 19.39161.7 of the official app against Rusel 0.11.8 with its own interface. **Windows hasn't been measured yet.**
+**Windows:** one Windows 10 computer, version 19.56994.1 of the official app against Rusel 0.11.10, as Task Manager counts memory. Rusel showed an empty chat. The official app was signed in and connected to a conversation, so it wasn't fully idle. **Linux:** one computer without a graphics card, 19.39161.7 against 0.11.8, both signed out.
 
 The official claude.ai page in Chat, which free accounts need, is a web page and takes the memory of one. That isn't in this table. It only loads when you choose it, sleeps while you work in Code, and closes after 10 minutes.
 
