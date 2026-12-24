@@ -1,5 +1,5 @@
 # Memory measurement: official Claude desktop app vs Rusel. Read-only, no admin rights. PowerShell 7.
-# Start both programs yourself first and leave Rusel untouched for 60 s before running this.
+# Start both programs yourself first and leave both untouched for 3 minutes before running this.
 param([int]$Seconds = 60, [int]$Every = 5, [string]$Out = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
 

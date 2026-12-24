@@ -4,7 +4,7 @@ The numbers in the README come from two comparisons: Linux on 2026-12-23 and Win
 
 ## Windows
 
-One Windows 10 computer (22H2, Intel i5-12400F, 16 GB of memory, GeForce RTX 4060, screen 1920 × 1080). Both programs were restarted and then left alone. We read them 13 times in 60 seconds, starting about 3 minutes after they opened. The table shows the median, with the lowest and highest reading in brackets.
+One Windows 10 computer (22H2, Intel i5-12400F, 16 GB of memory, GeForce RTX 4060, screen 1920 × 1080). Both programs were restarted. Rusel was then left alone, while the official app was running the conversation that started this measurement. We read them 13 times in 60 seconds, starting about 3 minutes after they opened. The table shows the median, with the lowest and highest reading in brackets.
 
 | About 3 minutes after opening | Claude desktop app 19.56994.1 | Rusel 0.11.10 |
 |---|---:|---:|
@@ -16,10 +16,10 @@ One Windows 10 computer (22H2, Intel i5-12400F, 16 GB of memory, GeForce RTX 406
 
 Read these numbers with care:
 
-- **The two weren't equally idle.** The official app was signed in and connected to a conversation. It used 2.3 seconds of processor time in that minute, Rusel none. Rusel was set up with another provider and showed an empty chat.
+- **The two weren't equally idle.** The official app was signed in and at work in that conversation, so its number may be higher than when idle. It used 2.3 seconds of processor time in that minute, Rusel none. Rusel was set up with another provider and showed an empty chat.
 - **Claude Code isn't included**, on either side. The one that the official app had started took another 59 MB. Rusel's was asleep.
 - **Rusel shows a higher number itself**, about 33 MB at the bottom left. That is the whole working set, which includes the parts of Windows that all programs share. Task Manager leaves those out.
-- **It was one run on one computer.** Half a minute after opening, the official app took 978 MB and was still falling. After more than 10 hours of use it took 861 MB.
+- **It was one run on one computer.** About 20 seconds after opening, the official app took 978 MB and was still falling. After more than 10 hours of use it took 861 MB.
 - The time to open hasn't been measured on Windows.
 
 To repeat it, open both programs, wait 3 minutes and run this in PowerShell 7. It only reads, and needs no administrator rights:
@@ -91,6 +91,6 @@ To repeat it: `python3 bench/stress.py /path/to/rusel` and `python3 bench/real_t
 
 - **Opening on Windows.** Only memory and size were measured there.
 - **Claude Code.** It is a separate program for both apps. In Rusel it takes 100 MB or more while it works, and stops after 3 minutes without use. On disk it takes a little over 300 MB.
-- **Working conversations.** Nobody was writing in either app. We have no such number for the official app.
+- **Working conversations.** On Linux neither app was signed in, and on Windows Rusel showed an empty chat. We have no numbers for both apps doing the same work.
 - **The official claude.ai page in Chat.** It loads only when you choose it. It runs in WebView2, which uses memory of its own, as any web page does.
 - **A graphics card.** The Linux computer had none. With one, the official app may open faster.
